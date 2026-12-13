@@ -31,6 +31,7 @@ const justSaved = ref(false)
 const showGentleGuide = ref(false)
 
 onMounted(async () => {
+  await auth.init()
   if (auth.isAuthenticated) {
     await moodStore.fetchMyMoods(true)
   }
@@ -87,6 +88,8 @@ async function handleSaveMood() {
     showGentleGuide.value = activeMeta.value.isHeavy
     const suffix = listeningTitle ? `（已记录当时在听《${listeningTitle}》）` : ''
     ui.showToast(`已记录此刻心情「${currentEmotionLabel.value}」${suffix}`, 'success')
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '保存情绪记录失败，请稍后重试', 'warn')
   } finally {
     saving.value = false
   }
@@ -220,10 +223,16 @@ function formatSliceTime(iso: string): string {
         </template>
 
         <template v-else>
-          <RouterLink v-if="auth.cloudMode" to="/auth?redirect=/" class="btn-primary submit-btn">
-            <span>邮箱验证码登录并记下此刻</span>
-            <ArrowRight :size="15" />
-          </RouterLink>
+          <template v-if="auth.cloudMode">
+            <RouterLink to="/auth?redirect=/" class="btn-primary submit-btn">
+              <span>邮箱免密登录并记下此刻</span>
+              <ArrowRight :size="15" />
+            </RouterLink>
+            <RouterLink to="/shredder" class="btn-ghost">
+              <Trash2 :size="15" />
+              <span>免登录先玩碎纸机</span>
+            </RouterLink>
+          </template>
           <template v-else>
             <button type="button" class="btn-primary submit-btn" @click="handleQuickDemoSave">
               <span>一键体验登录并记下此刻</span>

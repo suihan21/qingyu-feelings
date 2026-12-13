@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { trackPageView } from '@/utils/analytics'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -43,7 +44,17 @@ const router = createRouter({
       path: '/admin',
       name: 'admin',
       component: () => import('@/views/AdminView.vue'),
-      meta: { title: '内容安全审核 · 晴雨间' }
+      meta: { title: '内容审核与运营看板 · 晴雨间' }
+    },
+    // 兼容推广期常见手输短路径别名
+    { path: '/login', redirect: '/auth' },
+    { path: '/secret', redirect: '/secrets' },
+    { path: '/mood', redirect: '/' },
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      component: () => import('@/views/NotFoundView.vue'),
+      meta: { title: '页面走丢了 · 晴雨间' }
     }
   ],
   scrollBehavior() {
@@ -55,6 +66,7 @@ router.afterEach((to) => {
   if (typeof document !== 'undefined' && to.meta.title) {
     document.title = String(to.meta.title)
   }
+  trackPageView(to.path)
 })
 
 export default router

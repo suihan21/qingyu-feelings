@@ -45,6 +45,15 @@ const yLabels: Record<number, string> = {
   5: '☀️ 开心'
 }
 
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 function renderChart() {
   if (!chartEl.value) return
   if (!chartInstance) {
@@ -87,9 +96,9 @@ function renderChart() {
           return `${pt?.date || ''}<br/>当天未记录情绪`
         }
         const label = getEmotionIntensityLabel(pt.record.emotion, pt.record.intensity)
-        const note = pt.record.note ? pt.record.note : '（无文字备注）'
+        const note = pt.record.note ? escapeHtml(pt.record.note) : '（无文字备注）'
         const trackLine = pt.record.listeningTrackTitle
-          ? `<div style="margin-top:4px;opacity:0.9;">🎵 当时在听：《${pt.record.listeningTrackTitle}》</div>`
+          ? `<div style="margin-top:4px;opacity:0.9;">🎵 当时在听：《${escapeHtml(pt.record.listeningTrackTitle)}》</div>`
           : ''
         return `<div style="max-width:240px;white-space:normal;line-height:1.55;">
           <strong>${pt.date} · ${EMOTION_MAP[pt.record.emotion].emoji} ${label}</strong><br/>

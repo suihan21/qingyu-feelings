@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   CalendarDays,
@@ -35,24 +35,46 @@ const activeTab = ref<'weather' | 'treehole' | 'secrets'>('weather')
 const confirmWithdrawId = ref<string | null>(null)
 const showTerms = ref(false)
 
+async function loadProfileData() {
+  await Promise.allSettled([
+    moodStore.fetchMyMoods(false),
+    treeholeStore.fetchMyPosts(),
+    secretStore.fetchMySecretsAndQuota()
+  ])
+}
+
 onMounted(async () => {
+  await auth.init()
   if (auth.isAuthenticated) {
-    await Promise.all([
-      moodStore.fetchMyMoods(false),
-      treeholeStore.fetchMyPosts(),
-      secretStore.fetchMySecretsAndQuota()
-    ])
+    await loadProfileData()
   }
 })
 
+watch(
+  () => auth.isAuthenticated,
+  async (loggedIn) => {
+    if (loggedIn) {
+      await loadProfileData()
+    }
+  }
+)
+
 async function handleDeleteMood(id: string) {
-  await moodStore.deleteMood(id)
-  ui.showToast('已删除该条情绪记录', 'info')
+  try {
+    await moodStore.deleteMood(id)
+    ui.showToast('已删除该条情绪记录', 'info')
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '删除情绪记录失败', 'warn')
+  }
 }
 
 async function handleDeletePost(postId: string) {
-  await treeholeStore.deletePost(postId)
-  ui.showToast('已从树洞公共流与个人足迹中移除', 'success')
+  try {
+    await treeholeStore.deletePost(postId)
+    ui.showToast('已从树洞公共流与个人足迹中移除', 'success')
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '删除树洞失败', 'warn')
+  }
 }
 
 async function handleWithdrawSecret(secretId: string) {
@@ -60,9 +82,13 @@ async function handleWithdrawSecret(secretId: string) {
     confirmWithdrawId.value = secretId
     return
   }
-  await secretStore.withdrawSecret(secretId)
-  confirmWithdrawId.value = null
-  ui.showToast('已撤回并彻底销毁这封秘密', 'success')
+  try {
+    await secretStore.withdrawSecret(secretId)
+    confirmWithdrawId.value = null
+    ui.showToast('已撤回并彻底销毁这封秘密', 'success')
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '撤回秘密失败', 'warn')
+  }
 }
 
 async function handleLogout() {

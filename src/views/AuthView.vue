@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { KeyRound, Mail, Shield, Sparkles } from 'lucide-vue-next'
 import PrivacyTermsModal from '@/components/common/PrivacyTermsModal.vue'
@@ -25,15 +25,49 @@ const errorMsg = ref('')
 const countdown = ref(0)
 const mailSent = ref(false)
 const showTerms = ref(false)
+const redirecting = ref(false)
 let timer: number | null = null
 
-// 兼容 Magic Link 邮件点击回调：当会话自动建立时，同步数据并跳回目标页
+function getSafeRedirectTarget(): string {
+  const raw = typeof route.query.redirect === 'string' ? route.query.redirect.trim() : ''
+  if (raw.startsWith('/') && !raw.startsWith('//') && raw !== '/auth') {
+    return raw
+  }
+  return '/'
+}
+
+async function finishRedirect(toastText?: string) {
+  if (redirecting.value) return
+  redirecting.value = true
+  try {
+    if (toastText) {
+      ui.showToast(toastText, 'success')
+    }
+    await Promise.allSettled([
+      moodStore.fetchMyMoods(true),
+      treeholeStore.fetchPublicFeed(),
+      treeholeStore.fetchMyPosts(),
+      secretStore.fetchMySecretsAndQuota()
+    ])
+    await router.replace(getSafeRedirectTarget())
+  } finally {
+    redirecting.value = false
+  }
+}
+
+onMounted(async () => {
+  await auth.init()
+  if (auth.isAuthenticated && route.name === 'auth') {
+    await finishRedirect()
+  }
+})
+
+// 兼容 Magic Link 邮件点击回调：当会话自动建立时，同步数据并跳回目标页（防与 OTP 手动提交双触发）
 watch(
   () => auth.isAuthenticated,
   async (loggedIn) => {
-    if (loggedIn && route.name === 'auth') {
-      ui.showToast('邮箱免密登录成功，欢迎回到晴雨间', 'success')
-      await finishRedirect()
+    if (loggedIn && route.name === 'auth' && !redirecting.value) {
+      await finishRedirect('邮箱免密登录成功，欢迎回到晴雨间')
     }
   }
 )
@@ -57,7 +91,10 @@ function startCountdown() {
 async function handleSendCode() {
   errorMsg.value = ''
   try {
-    const res = await auth.sendVerifyCode(email.value)
+    const res = await auth.sendVerifyCode(email.value, {
+      nickname: nickname.value,
+      redirectPath: getSafeRedirectTarget()
+    })
     devCodeHint.value = res.devCode || ''
     mailSent.value = true
     startCountdown()
@@ -71,33 +108,36 @@ async function handleSendCode() {
   }
 }
 
-async function finishRedirect() {
-  await Promise.all([
-    moodStore.fetchMyMoods(true),
-    treeholeStore.fetchPublicFeed(),
-    treeholeStore.fetchMyPosts(),
-    secretStore.fetchMySecretsAndQuota()
-  ])
-  const target = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
-  router.push(target)
-}
-
 async function handleVerifyLogin() {
   errorMsg.value = ''
+  if (!code.value.trim()) {
+    errorMsg.value = auth.cloudMode
+      ? '若点击邮件中的「Sign in」链接将自动登录；若使用验证码登录，请先填入邮件中的数字验证码。'
+      : '请输入收到的 6 位验证码'
+    return
+  }
   try {
+    redirecting.value = true
     await auth.verifyAndLogin(email.value, code.value, nickname.value)
-    ui.showToast('欢迎回到晴雨间', 'success')
-    await finishRedirect()
+    redirecting.value = false
+    await finishRedirect('欢迎回到晴雨间')
   } catch (err) {
+    redirecting.value = false
     errorMsg.value = err instanceof Error ? err.message : '登录失败'
   }
 }
 
 async function handleQuickDemo() {
   errorMsg.value = ''
-  await auth.quickDemoLogin()
-  ui.showToast('已进入体验账号「观云旅人」（含 12 天示例情绪日历）', 'success')
-  await finishRedirect()
+  try {
+    redirecting.value = true
+    await auth.quickDemoLogin()
+    redirecting.value = false
+    await finishRedirect('已进入体验账号「观云旅人」（含 12 天示例情绪日历）')
+  } catch (err) {
+    redirecting.value = false
+    errorMsg.value = err instanceof Error ? err.message : '体验登录失败'
+  }
 }
 </script>
 
@@ -153,9 +193,10 @@ async function handleQuickDemo() {
               <input
                 v-model="code"
                 type="text"
-                maxlength="6"
-                required
-                placeholder="若邮件含 6 位码则填此"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="8"
+                placeholder="若邮件含验证码则填此"
                 class="text-input"
               />
             </div>

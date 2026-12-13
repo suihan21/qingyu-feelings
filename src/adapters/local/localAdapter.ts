@@ -4,13 +4,17 @@ import {
   MAX_SECRET_LENGTH,
   MIN_SECRET_LENGTH
 } from '@/constants/secrets'
-import { EMOTION_MAP, generateSinglePostAlias, INTENT_TAG_MAP } from '@/constants/weather'
+import { EMOTION_MAP, generateSinglePostAlias, INTENT_TAG_MAP, WARM_PRESET_REPLIES } from '@/constants/weather'
 import type {
   AdminModerationAction,
+  AdminOpsDashboard,
   AdminReportItem,
   AdminReportStatus,
+  AdminReportTargetType,
+  AnalyticsTrackPayload,
   CreateMoodPayload,
   CreateTreeholePayload,
+  DailyOpsMetric,
   ExchangeSecretPayload,
   ExchangeSecretResult,
   MoodRecord,
@@ -25,7 +29,7 @@ import type {
   UserSession
 } from '@/types/domain'
 import { checkContentSafety, validateSecretQuality } from '@/utils/safetyFilter'
-import type { IDataAdapter } from '../types'
+import type { IDataAdapter, SendVerifyCodeOptions } from '../types'
 import {
   buildSeedMoods,
   buildSeedSecrets,
@@ -48,7 +52,19 @@ const KEYS = {
   SECRETS: 'qingyu_secrets_v1',
   SECRETS_SEEN: 'qingyu_secrets_seen_v1',
   SECRETS_HIDDEN: 'qingyu_secrets_hidden_v1',
-  SECRETS_QUOTA: 'qingyu_secrets_quota_v1'
+  SECRETS_QUOTA: 'qingyu_secrets_quota_v1',
+  ANALYTICS_EVENTS: 'qingyu_analytics_events_v1',
+  USER_ATTRIBUTIONS: 'qingyu_user_attributions_v1'
+}
+
+interface LocalAnalyticsEvent {
+  date: string
+  visitorId: string
+  userId: string | null
+  eventType: AnalyticsTrackPayload['eventType']
+  routePath: string
+  channel: string
+  createdAt: string
 }
 
 const DEMO_USER_ID = 'demo-user-qingyu'
@@ -166,7 +182,7 @@ export const localAdapter: IDataAdapter = {
       return readJson<UserSession | null>(KEYS.SESSION, null)
     },
 
-    async sendVerifyCode(email: string): Promise<{ devCode: string }> {
+    async sendVerifyCode(email: string, _options?: SendVerifyCodeOptions): Promise<{ devCode: string }> {
       const normalized = email.trim().toLowerCase()
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
         throw new Error('请输入有效的邮箱地址')
@@ -404,12 +420,13 @@ export const localAdapter: IDataAdapter = {
         throw new Error('该树洞不存在或已被删除')
       }
 
-      // 服务端/适配层强制守卫：#只想抱抱 标签禁止非预设自由评论
-      if (!INTENT_TAG_MAP[target.intentTag].allowFreeReply && !isPreset) {
+      // 服务端/适配层强制守卫：仅当内容命中预设白名单才认定为快捷暖心短句
+      const verifiedPreset = Boolean(isPreset) && WARM_PRESET_REPLIES.includes(text)
+      if (!INTENT_TAG_MAP[target.intentTag].allowFreeReply && !verifiedPreset) {
         throw new Error('发帖人选择了「#只想抱抱」，本帖仅支持抱抱与快捷暖心短句哦')
       }
 
-      if (!isPreset) {
+      if (!verifiedPreset) {
         const safety = checkContentSafety(text)
         if (safety.level !== 'safe') {
           throw new Error(safety.message || '回应内容未通过安全检测')
@@ -426,7 +443,7 @@ export const localAdapter: IDataAdapter = {
         alias: isAuthor ? '发帖人' : getOrCreateReplyAlias(target.id, session.user.id),
         isAuthor,
         isCaretaker: false,
-        isPreset,
+        isPreset: verifiedPreset,
         content: text,
         createdAt: new Date().toISOString()
       }
@@ -469,6 +486,41 @@ export const localAdapter: IDataAdapter = {
         reporterId: session.user.id,
         reason: payload.reason,
         contentSnapshot: target.content,
+        createdAt: new Date().toISOString()
+      })
+      writeJson(KEYS.REPORTS, reports)
+    },
+
+    async reportReply(replyId: string, reason: string): Promise<void> {
+      const session = requireSession()
+      const posts = readJson<InternalTreeholePost[]>(KEYS.POSTS, [])
+      let targetReply: InternalTreeholePost['replies'][number] | undefined
+      for (const p of posts) {
+        const found = p.replies.find((r) => r.id === replyId)
+        if (found) {
+          targetReply = found
+          break
+        }
+      }
+      if (!targetReply) return
+
+      const reports = readJson<
+        Array<{
+          id: string
+          postId: string
+          reporterId: string
+          reason: string
+          contentSnapshot: string
+          createdAt: string
+        }>
+      >(KEYS.REPORTS, [])
+
+      reports.unshift({
+        id: uid('reply-report'),
+        postId: `reply:${targetReply.id}`,
+        reporterId: session.user.id,
+        reason,
+        contentSnapshot: targetReply.content,
         createdAt: new Date().toISOString()
       })
       writeJson(KEYS.REPORTS, reports)
@@ -721,11 +773,19 @@ export const localAdapter: IDataAdapter = {
 
       return raw
         .map((r): AdminReportItem => {
-          const isSecret = r.postId.startsWith('secret:')
+          let targetType: AdminReportTargetType = 'treehole'
+          let targetId = r.postId
+          if (r.postId.startsWith('secret:')) {
+            targetType = 'secret'
+            targetId = r.postId.replace(/^secret:/, '')
+          } else if (r.postId.startsWith('reply:')) {
+            targetType = 'treehole_reply'
+            targetId = r.postId.replace(/^reply:/, '')
+          }
           return {
             id: r.id,
-            targetType: isSecret ? 'secret' : 'treehole',
-            targetId: isSecret ? r.postId.replace(/^secret:/, '') : r.postId,
+            targetType,
+            targetId,
             hasTargetAuthor: true,
             reason: r.reason,
             contentSnapshot: r.contentSnapshot,
@@ -767,6 +827,13 @@ export const localAdapter: IDataAdapter = {
             s.status = 'WITHDRAWN'
             writeJson(KEYS.SECRETS, secrets)
           }
+        } else if (target.postId.startsWith('reply:')) {
+          const replyId = target.postId.replace(/^reply:/, '')
+          const posts = readJson<InternalTreeholePost[]>(KEYS.POSTS, [])
+          for (const p of posts) {
+            p.replies = p.replies.filter((item) => item.id !== replyId)
+          }
+          writeJson(KEYS.POSTS, posts)
         } else {
           const posts = readJson<InternalTreeholePost[]>(KEYS.POSTS, [])
           const p = posts.find((item) => item.id === target.postId)
@@ -781,6 +848,147 @@ export const localAdapter: IDataAdapter = {
       }
       target.resolvedAt = new Date().toISOString()
       writeJson(KEYS.REPORTS, raw)
+    },
+
+    async getOpsDashboard(days = 14): Promise<AdminOpsDashboard> {
+      const session = requireSession()
+      if (!session.user.isAdmin) {
+        throw new Error('无管理员访问权限')
+      }
+      const windowDays = Math.min(60, Math.max(7, days))
+      const users = readJson<UserProfile[]>(KEYS.USERS, [])
+      const moods = readJson<MoodRecord[]>(KEYS.MOODS, [])
+      const posts = readJson<InternalTreeholePost[]>(KEYS.POSTS, []).filter((p) => !p.id.startsWith('seed-'))
+      const secrets = readJson<InternalSecretRecord[]>(KEYS.SECRETS, []).filter((s) => !s.id.startsWith('seed-'))
+      const events = readJson<LocalAnalyticsEvent[]>(KEYS.ANALYTICS_EVENTS, [])
+      const attrs = readJson<Record<string, { channel: string; date: string }>>(KEYS.USER_ATTRIBUTIONS, {})
+      const reports = readJson<Array<{ status?: AdminReportStatus }>>(KEYS.REPORTS, [])
+
+      const today = new Date()
+      const todayStr = formatLocalDate(today)
+      const dayKeys: string[] = []
+      for (let i = windowDays - 1; i >= 0; i--) {
+        const d = new Date(today)
+        d.setDate(today.getDate() - i)
+        dayKeys.push(formatLocalDate(d))
+      }
+      const startDate = dayKeys[0]
+
+      const dailySeries: DailyOpsMetric[] = dayKeys.map((dateStr) => {
+        const dayEvs = events.filter((e) => e.date === dateStr)
+        const visitors = new Set(dayEvs.filter((e) => e.eventType === 'page_view').map((e) => e.visitorId)).size
+        const pageViews = dayEvs.filter((e) => e.eventType === 'page_view').length
+        const shredderVisits = dayEvs.filter((e) => e.eventType === 'shredder_visit').length
+        const newUsers = users.filter((u) => formatLocalDate(new Date(u.createdAt)) === dateStr).length
+        const dayMoods = moods.filter((m) => formatLocalDate(new Date(m.createdAt)) === dateStr)
+        const dayPosts = posts.filter((p) => formatLocalDate(new Date(p.createdAt)) === dateStr)
+        const daySecrets = secrets.filter((s) => formatLocalDate(new Date(s.createdAt)) === dateStr)
+
+        const activeSet = new Set<string>()
+        dayEvs.forEach((e) => {
+          if (e.userId) activeSet.add(e.userId)
+        })
+        dayMoods.forEach((m) => activeSet.add(m.userId))
+        dayPosts.forEach((p) => activeSet.add(p.authorId))
+        daySecrets.forEach((s) => activeSet.add(s.authorId))
+
+        return {
+          date: dateStr,
+          visitors,
+          pageViews,
+          newUsers,
+          activeUsers: activeSet.size,
+          moodCheckins: dayMoods.length,
+          treeholePosts: dayPosts.length,
+          secretExchanges: daySecrets.length,
+          shredderVisits
+        }
+      })
+
+      const chMap = new Map<string, { visitors: Set<string>; signups: number }>()
+      events
+        .filter((e) => e.eventType === 'page_view' && e.date >= startDate)
+        .forEach((e) => {
+          if (!chMap.has(e.channel)) chMap.set(e.channel, { visitors: new Set(), signups: 0 })
+          chMap.get(e.channel)!.visitors.add(e.visitorId)
+        })
+      users
+        .filter((u) => formatLocalDate(new Date(u.createdAt)) >= startDate)
+        .forEach((u) => {
+          const ch = attrs[u.id]?.channel || 'direct'
+          if (!chMap.has(ch)) chMap.set(ch, { visitors: new Set(), signups: 0 })
+          chMap.get(ch)!.signups += 1
+        })
+
+      const channelBreakdown = Array.from(chMap.entries())
+        .map(([channel, stats]) => {
+          const vCount = stats.visitors.size
+          return {
+            channel,
+            visitors: vCount,
+            signups: stats.signups,
+            conversionRate: vCount > 0 ? Math.min(100, Math.round((stats.signups * 1000) / vCount) / 10) : null
+          }
+        })
+        .sort((a, b) => b.visitors - a.visitors || b.signups - a.signups)
+
+      const todayRow = dailySeries[dailySeries.length - 1]
+      return {
+        windowDays,
+        generatedAt: new Date().toISOString(),
+        summary: {
+          totalUsers: users.length,
+          todayVisitors: todayRow?.visitors || 0,
+          todayPageViews: todayRow?.pageViews || 0,
+          todayNewUsers: todayRow?.newUsers || 0,
+          todayActiveUsers: todayRow?.activeUsers || 0,
+          todayMoodCheckins: todayRow?.moodCheckins || 0,
+          todayTreeholePosts: todayRow?.treeholePosts || 0,
+          todaySecretExchanges: todayRow?.secretExchanges || 0,
+          todayShredderVisits: todayRow?.shredderVisits || 0,
+          totalMoodCheckins: moods.length,
+          totalTreeholePosts: posts.length,
+          totalSecretExchanges: secrets.length,
+          totalShredderVisits: events.filter((e) => e.eventType === 'shredder_visit').length,
+          pendingReports: reports.filter((r) => (r.status || 'PENDING') === 'PENDING').length,
+          d1EligibleUsers: 0,
+          d1RetainedUsers: 0,
+          d1RetentionRate: null,
+          d7EligibleUsers: 0,
+          d7RetainedUsers: 0,
+          d7RetentionRate: null
+        },
+        dailySeries,
+        channelBreakdown,
+        retentionCohorts: []
+      }
+    }
+  },
+
+  analytics: {
+    async track(payload: AnalyticsTrackPayload): Promise<void> {
+      const session = readJson<UserSession | null>(KEYS.SESSION, null)
+      const todayStr = formatLocalDate(new Date())
+      const events = readJson<LocalAnalyticsEvent[]>(KEYS.ANALYTICS_EVENTS, [])
+      events.push({
+        date: todayStr,
+        visitorId: payload.visitorId,
+        userId: session?.user.id || null,
+        eventType: payload.eventType,
+        routePath: payload.routePath,
+        channel: payload.channel || 'direct',
+        createdAt: new Date().toISOString()
+      })
+      // 本地演示模式保留最近 1000 条即可
+      writeJson(KEYS.ANALYTICS_EVENTS, events.slice(-1000))
+
+      if (session?.user.id) {
+        const attrs = readJson<Record<string, { channel: string; date: string }>>(KEYS.USER_ATTRIBUTIONS, {})
+        if (!attrs[session.user.id]) {
+          attrs[session.user.id] = { channel: payload.channel || 'direct', date: todayStr }
+          writeJson(KEYS.USER_ATTRIBUTIONS, attrs)
+        }
+      }
     }
   }
 }

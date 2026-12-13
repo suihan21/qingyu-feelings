@@ -69,9 +69,10 @@ function resetCanvas() {
 }
 
 async function quickTagEmotion(emotion: EmotionType) {
+  await auth.init()
   if (!auth.isAuthenticated) {
     if (auth.cloudMode) {
-      ui.showToast('请先用邮箱验证码登录，即可将情绪标签保存到个人日历', 'info', 3400)
+      ui.showToast('请先用邮箱免密登录，即可将情绪标签保存到个人日历', 'info', 3400)
       router.push('/auth?redirect=/shredder')
       return
     }
@@ -79,14 +80,18 @@ async function quickTagEmotion(emotion: EmotionType) {
   }
   const meta = EMOTION_LIST.find((e) => e.type === emotion)
   if (!meta) return
-  ui.setEmotion(emotion, 2)
-  await moodStore.recordMood({
-    emotion,
-    intensity: 2,
-    note: ''
-  })
-  taggedEmotion.value = emotion
-  ui.showToast('仅记录了此刻情绪标签，未保存任何发泄原文', 'success')
+  try {
+    ui.setEmotion(emotion, 2)
+    await moodStore.recordMood({
+      emotion,
+      intensity: 2,
+      note: ''
+    })
+    taggedEmotion.value = emotion
+    ui.showToast('仅记录了此刻情绪标签，未保存任何发泄原文', 'success')
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '保存情绪标签失败，请稍后重试', 'warn')
+  }
 }
 </script>
 

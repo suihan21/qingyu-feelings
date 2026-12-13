@@ -1,0 +1,27 @@
+{
+  "name": "晴雨间 · 情绪天气站 × 匿名树洞",
+  "short_name": "晴雨间",
+  "description": "情绪天气站 × 情绪分类音乐 × 匿名树洞 × 不能说的秘密 × 私密碎纸机",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1e293b",
+  "theme_color": "#1e293b",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

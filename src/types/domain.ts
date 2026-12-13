@@ -141,10 +141,11 @@ export interface ExchangeSecretResult {
 
 export type AdminReportStatus = 'PENDING' | 'REMOVED' | 'DISMISSED'
 export type AdminModerationAction = 'remove' | 'remove_and_ban' | 'dismiss'
+export type AdminReportTargetType = 'treehole' | 'treehole_reply' | 'secret'
 
 export interface AdminReportItem {
   id: string
-  targetType: 'treehole' | 'secret'
+  targetType: AdminReportTargetType
   targetId: string
   hasTargetAuthor: boolean
   reason: string
@@ -152,4 +153,79 @@ export interface AdminReportItem {
   status: AdminReportStatus
   createdAt: string
   resolvedAt?: string | null
+}
+
+export type AnalyticsEventType =
+  | 'page_view'
+  | 'shredder_visit'
+  | 'music_play'
+  | 'auth_email_sent'
+  | 'auth_login'
+
+export interface AnalyticsTrackPayload {
+  visitorId: string
+  eventType: AnalyticsEventType
+  routePath: string
+  channel: string
+  utmCampaign?: string
+}
+
+export interface DailyOpsMetric {
+  date: string
+  visitors: number
+  pageViews: number
+  newUsers: number
+  activeUsers: number
+  moodCheckins: number
+  treeholePosts: number
+  secretExchanges: number
+  shredderVisits: number
+}
+
+export interface ChannelMetric {
+  channel: string
+  visitors: number
+  signups: number
+  conversionRate: number | null
+}
+
+export interface RetentionCohortItem {
+  cohortDate: string
+  cohortSize: number
+  d1Retained: number
+  d1Rate: number | null
+  d7Retained: number
+  d7Rate: number | null
+}
+
+export interface AdminOpsSummary {
+  totalUsers: number
+  todayVisitors: number
+  todayPageViews: number
+  todayNewUsers: number
+  todayActiveUsers: number
+  todayMoodCheckins: number
+  todayTreeholePosts: number
+  todaySecretExchanges: number
+  todayShredderVisits: number
+  totalMoodCheckins: number
+  totalTreeholePosts: number
+  totalSecretExchanges: number
+  totalShredderVisits: number
+  pendingReports: number
+  d1EligibleUsers: number
+  d1RetainedUsers: number
+  d1RetentionRate: number | null
+  d7EligibleUsers: number
+  d7RetainedUsers: number
+  d7RetentionRate: number | null
+}
+
+export interface AdminOpsDashboard {
+  windowDays: number
+  generatedAt: string
+  summary: AdminOpsSummary
+  dailySeries: DailyOpsMetric[]
+  channelBreakdown: ChannelMetric[]
+  retentionCohorts: RetentionCohortItem[]
 }

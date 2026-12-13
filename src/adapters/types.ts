@@ -1,7 +1,9 @@
 import type {
   AdminModerationAction,
+  AdminOpsDashboard,
   AdminReportItem,
   AdminReportStatus,
+  AnalyticsTrackPayload,
   CreateMoodPayload,
   CreateTreeholePayload,
   ExchangeSecretPayload,
@@ -16,10 +18,15 @@ import type {
   UserSession
 } from '@/types/domain'
 
+export interface SendVerifyCodeOptions {
+  nickname?: string
+  redirectPath?: string
+}
+
 export interface IAuthService {
   getSession(): Promise<UserSession | null>
   onAuthStateChange?(callback: (session: UserSession | null) => void): () => void
-  sendVerifyCode(email: string): Promise<{ devCode?: string }>
+  sendVerifyCode(email: string, options?: SendVerifyCodeOptions): Promise<{ devCode?: string }>
   verifyAndLogin(email: string, code: string, nickname?: string): Promise<UserSession>
   quickDemoLogin(): Promise<UserSession>
   logout(): Promise<void>
@@ -42,6 +49,7 @@ export interface ITreeholeService {
   toggleHug(postId: string): Promise<{ hugCount: number; hasHugged: boolean }>
   addReply(postId: string, content: string, isPreset: boolean): Promise<TreeholeReply>
   reportPost(payload: TreeholeReportPayload): Promise<void>
+  reportReply(replyId: string, reason: string): Promise<void>
   hidePostLocally(postId: string): Promise<void>
 }
 
@@ -57,6 +65,11 @@ export interface ISecretService {
 export interface IAdminService {
   listReports(status?: AdminReportStatus | 'ALL'): Promise<AdminReportItem[]>
   handleReport(reportId: string, action: AdminModerationAction): Promise<void>
+  getOpsDashboard(days?: number): Promise<AdminOpsDashboard>
+}
+
+export interface IAnalyticsService {
+  track(payload: AnalyticsTrackPayload): Promise<void>
 }
 
 export interface IDataAdapter {
@@ -66,4 +79,5 @@ export interface IDataAdapter {
   treehole: ITreeholeService
   secret: ISecretService
   admin: IAdminService
+  analytics: IAnalyticsService
 }

@@ -74,6 +74,10 @@ export const useTreeholeStore = defineStore('treehole', () => {
     await dataAdapter.treehole.reportPost({ postId, reason })
   }
 
+  async function reportReply(replyId: string, reason: string) {
+    await dataAdapter.treehole.reportReply(replyId, reason)
+  }
+
   async function hidePostLocally(postId: string) {
     await dataAdapter.treehole.hidePostLocally(postId)
     publicPosts.value = publicPosts.value.filter((p) => p.id !== postId)
@@ -92,6 +96,7 @@ export const useTreeholeStore = defineStore('treehole', () => {
     toggleHug,
     addReply,
     reportPost,
+    reportReply,
     hidePostLocally
   }
 })

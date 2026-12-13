@@ -16,3 +16,7 @@ dist-ssr/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Large local launch media renders (keep scripts & docs tracked as needed)
+docs/launch/*.mp4
+docs/launch/*.wav

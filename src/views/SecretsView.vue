@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   AlertCircle,
@@ -51,12 +51,22 @@ const requestedSameTheme = ref(false)
 let stageTimer: number | null = null
 
 onMounted(async () => {
+  await auth.init()
   await secretStore.fetchMySecretsAndQuota()
   // 若内存中已有尚未合上的信封，恢复到待拆/阅读态；不持久化任何他人原文
   if (secretStore.activeEnvelope) {
     stage.value = 'envelope_ready'
   }
 })
+
+watch(
+  () => auth.isAuthenticated,
+  async (loggedIn) => {
+    if (loggedIn) {
+      await secretStore.fetchMySecretsAndQuota()
+    }
+  }
+)
 
 onUnmounted(() => {
   if (stageTimer !== null) window.clearTimeout(stageTimer)
@@ -152,8 +162,12 @@ function openStrangerEnvelope() {
 
 async function handleKeepSecret() {
   if (!secretStore.activeEnvelope || secretStore.activeEnvelope.hasKept) return
-  await secretStore.keepActiveSecret()
-  ui.showToast('已静静替 TA 守住这个秘密', 'success', 2400)
+  try {
+    await secretStore.keepActiveSecret()
+    ui.showToast('已静静替 TA 守住这个秘密', 'success', 2400)
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '操作失败，请稍后重试', 'warn')
+  }
 }
 
 function handleCloseEnvelope() {
@@ -169,10 +183,14 @@ function handleCloseEnvelope() {
 
 async function handleReportEnvelope() {
   if (!secretStore.activeEnvelope) return
-  await secretStore.reportActiveSecret(reportReason.value)
-  showReportBox.value = false
-  stage.value = 'writing'
-  ui.showToast('已冻结内容快照并立即销毁该信展示，感谢守护社区安全', 'success', 3200)
+  try {
+    await secretStore.reportActiveSecret(reportReason.value)
+    showReportBox.value = false
+    stage.value = 'writing'
+    ui.showToast('已冻结内容快照并立即销毁该信展示，感谢守护社区安全', 'success', 3200)
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '举报失败，请稍后重试', 'warn')
+  }
 }
 
 async function handleWithdraw(secretId: string) {
@@ -180,9 +198,13 @@ async function handleWithdraw(secretId: string) {
     confirmWithdrawId.value = secretId
     return
   }
-  await secretStore.withdrawSecret(secretId)
-  confirmWithdrawId.value = null
-  ui.showToast('已撤回并彻底销毁这封秘密，不再参与漂流交换', 'success')
+  try {
+    await secretStore.withdrawSecret(secretId)
+    confirmWithdrawId.value = null
+    ui.showToast('已撤回并彻底销毁这封秘密，不再参与漂流交换', 'success')
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '撤回失败，请稍后重试', 'warn')
+  }
 }
 
 function formatDateTime(iso: string): string {

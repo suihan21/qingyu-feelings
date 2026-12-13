@@ -33,7 +33,7 @@ const activePost = computed<TreeholePostPublic | null>(
 )
 
 onMounted(async () => {
-  await treeholeStore.fetchPublicFeed('all')
+  await Promise.all([auth.init(), treeholeStore.fetchPublicFeed('all')])
   if (route.query.compose === '1') {
     openComposer()
     router.replace({ path: '/treehole' })
@@ -59,20 +59,37 @@ async function handleHug(post: TreeholePostPublic) {
     router.push({ path: '/auth', query: { redirect: '/treehole' } })
     return
   }
-  const res = await treeholeStore.toggleHug(post.id)
-  if (res.hasHugged) {
-    ui.showToast('送出了一个暖暖的抱抱', 'success', 1800)
+  try {
+    const res = await treeholeStore.toggleHug(post.id)
+    if (res.hasHugged) {
+      ui.showToast('送出了一个暖暖的抱抱', 'success', 1800)
+    }
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '操作抱抱失败，请稍后重试', 'warn')
   }
 }
 
 async function handleHide(postId: string) {
-  await treeholeStore.hidePostLocally(postId)
-  ui.showToast('已折叠这条树洞，不再对你展示', 'info', 2200)
+  if (!auth.isAuthenticated) {
+    treeholeStore.publicPosts = treeholeStore.publicPosts.filter((p) => p.id !== postId)
+    ui.showToast('已在本页暂时折叠（登录后可跨设备记住隐藏状态）', 'info', 2600)
+    return
+  }
+  try {
+    await treeholeStore.hidePostLocally(postId)
+    ui.showToast('已折叠这条树洞，不再对你展示', 'info', 2200)
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '折叠失败，请稍后重试', 'warn')
+  }
 }
 
 async function handleDelete(postId: string) {
-  await treeholeStore.deletePost(postId)
-  ui.showToast('已删除你的树洞', 'success')
+  try {
+    await treeholeStore.deletePost(postId)
+    ui.showToast('已删除你的树洞', 'success')
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '删除失败，请稍后重试', 'warn')
+  }
 }
 
 function formatRelativeTime(iso: string): string {

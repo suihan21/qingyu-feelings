@@ -3,8 +3,10 @@ import { formatLocalDate } from '@/adapters/local/seedData'
 import { EMOTION_MAP } from '@/constants/weather'
 import type {
   AdminModerationAction,
+  AdminOpsDashboard,
   AdminReportItem,
   AdminReportStatus,
+  AnalyticsTrackPayload,
   AtmosphereType,
   CreateMoodPayload,
   CreateTreeholePayload,
@@ -21,7 +23,7 @@ import type {
   TreeholeReportPayload,
   UserSession
 } from '@/types/domain'
-import type { IDataAdapter } from '../types'
+import type { IDataAdapter, SendVerifyCodeOptions } from '../types'
 import { getSupabaseClient } from './client'
 
 interface MoodRecordRow {
@@ -111,26 +113,57 @@ export const supabaseAdapter: IDataAdapter = {
           callback(null)
           return
         }
-        void buildUserSession(nextSession.user, nextSession.access_token).then(callback)
+        // 按 Supabase 最佳实践将回调内的数据库查询延后至下一微任务/宏任务，避免锁重入与未捕获异常
+        const capturedUser = nextSession.user
+        const capturedToken = nextSession.access_token
+        window.setTimeout(() => {
+          void buildUserSession(capturedUser, capturedToken)
+            .then(callback)
+            .catch(() => {
+              const fallbackNick = (capturedUser.email || '').split('@')[0] || '观云旅人'
+              callback({
+                user: {
+                  id: capturedUser.id,
+                  email: capturedUser.email || '',
+                  nickname: fallbackNick,
+                  isAdmin: capturedUser.app_metadata?.role === 'admin',
+                  createdAt: capturedUser.created_at || new Date().toISOString()
+                },
+                token: capturedToken
+              })
+            })
+        }, 0)
       })
       return () => {
         data.subscription.unsubscribe()
       }
     },
 
-    async sendVerifyCode(email: string): Promise<{ devCode?: string }> {
+    async sendVerifyCode(email: string, options?: SendVerifyCodeOptions): Promise<{ devCode?: string }> {
       const normalized = email.trim().toLowerCase()
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
         throw new Error('请输入有效的邮箱地址')
       }
       const supabase = getSupabaseClient()
-      const redirectTo =
-        typeof window !== 'undefined' ? `${window.location.origin}/auth` : undefined
+      let redirectTo: string | undefined
+      if (typeof window !== 'undefined') {
+        const safeRedirect =
+          options?.redirectPath &&
+          options.redirectPath.startsWith('/') &&
+          !options.redirectPath.startsWith('//')
+            ? options.redirectPath
+            : ''
+        redirectTo = safeRedirect
+          ? `${window.location.origin}/auth?redirect=${encodeURIComponent(safeRedirect)}`
+          : `${window.location.origin}/auth`
+      }
+      const cleanNick = options?.nickname?.trim().slice(0, 24)
       const { error } = await supabase.auth.signInWithOtp({
         email: normalized,
         options: {
           shouldCreateUser: true,
-          emailRedirectTo: redirectTo
+          emailRedirectTo: redirectTo,
+          data: cleanNick ? { nickname: cleanNick } : undefined
         }
       })
       if (error) {
@@ -305,6 +338,18 @@ export const supabaseAdapter: IDataAdapter = {
       }
     },
 
+    async reportReply(replyId: string, reason: string): Promise<void> {
+      const supabase = getSupabaseClient()
+      const { error } = await supabase.rpc('report_content', {
+        p_target_type: 'treehole_reply',
+        p_target_id: replyId,
+        p_reason: reason
+      })
+      if (error) {
+        throw normalizeError(error, '提交举报失败')
+      }
+    },
+
     async hidePostLocally(postId: string): Promise<void> {
       const supabase = getSupabaseClient()
       const { error } = await supabase.rpc('hide_item_locally', {
@@ -397,6 +442,34 @@ export const supabaseAdapter: IDataAdapter = {
       })
       if (error) {
         throw normalizeError(error, '处置举报失败')
+      }
+    },
+
+    async getOpsDashboard(days = 14): Promise<AdminOpsDashboard> {
+      const supabase = getSupabaseClient()
+      const { data, error } = await supabase.rpc('admin_get_ops_dashboard', {
+        p_days: days
+      })
+      if (error || !data) {
+        throw normalizeError(error, '加载运营数据看板失败（请确认已执行 0002 数据库迁移 SQL）')
+      }
+      return data as AdminOpsDashboard
+    }
+  },
+
+  analytics: {
+    async track(payload: AnalyticsTrackPayload): Promise<void> {
+      const supabase = getSupabaseClient()
+      const { error } = await supabase.rpc('track_analytics_event', {
+        p_visitor_id: payload.visitorId,
+        p_event_type: payload.eventType,
+        p_route_path: payload.routePath,
+        p_channel: payload.channel,
+        p_utm_campaign: payload.utmCampaign || ''
+      })
+      if (error) {
+        // 统计接口静默降级，避免未执行迁移前报错影响前台体验
+        return
       }
     }
   }

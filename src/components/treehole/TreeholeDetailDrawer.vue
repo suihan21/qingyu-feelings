@@ -27,6 +27,8 @@ const replyInput = ref('')
 const sending = ref(false)
 const showReportBox = ref(false)
 const reportReason = ref(REPORT_REASONS[0])
+const reportingReplyId = ref<string | null>(null)
+const replyReportReason = ref(REPORT_REASONS[0])
 const confirmDelete = ref(false)
 
 const tagMeta = computed(() => (props.post ? INTENT_TAG_MAP[props.post.intentTag] : null))
@@ -49,9 +51,13 @@ function ensureLoggedIn(): boolean {
 
 async function handleHug() {
   if (!props.post || !ensureLoggedIn()) return
-  const res = await treeholeStore.toggleHug(props.post.id)
-  if (res.hasHugged) {
-    ui.showToast('已送出一个温暖的抱抱', 'success', 2000)
+  try {
+    const res = await treeholeStore.toggleHug(props.post.id)
+    if (res.hasHugged) {
+      ui.showToast('已送出一个温暖的抱抱', 'success', 2000)
+    }
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '操作抱抱失败，请稍后重试', 'warn')
   }
 }
 
@@ -94,9 +100,24 @@ async function sendFreeReply() {
 
 async function submitReport() {
   if (!props.post || !ensureLoggedIn()) return
-  await treeholeStore.reportPost(props.post.id, reportReason.value)
-  showReportBox.value = false
-  ui.showToast('已保存内容快照并提交举报，感谢你守护社区安全', 'success')
+  try {
+    await treeholeStore.reportPost(props.post.id, reportReason.value)
+    showReportBox.value = false
+    ui.showToast('已保存内容快照并提交举报，感谢你守护社区安全', 'success')
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '提交举报失败，请稍后重试', 'warn')
+  }
+}
+
+async function submitReplyReport(replyId: string) {
+  if (!ensureLoggedIn()) return
+  try {
+    await treeholeStore.reportReply(replyId, replyReportReason.value)
+    reportingReplyId.value = null
+    ui.showToast('已保存该条回应快照并提交审核，感谢守护社区温柔氛围', 'success')
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '提交举报失败，请稍后重试', 'warn')
+  }
 }
 
 async function handleDelete() {
@@ -105,10 +126,14 @@ async function handleDelete() {
     confirmDelete.value = true
     return
   }
-  await treeholeStore.deletePost(props.post.id)
-  confirmDelete.value = false
-  ui.showToast('已从树洞流中移除这条记录', 'success')
-  emit('close')
+  try {
+    await treeholeStore.deletePost(props.post.id)
+    confirmDelete.value = false
+    ui.showToast('已从树洞流中移除这条记录', 'success')
+    emit('close')
+  } catch (err) {
+    ui.showToast(err instanceof Error ? err.message : '删除失败，请稍后重试', 'warn')
+  }
 }
 </script>
 
@@ -222,9 +247,31 @@ async function handleDelete() {
                     <span>{{ reply.alias }}</span>
                     <em v-if="reply.isCaretaker" class="caretaker-tag">自动陪伴</em>
                   </span>
-                  <span class="time-label">{{ formatTime(reply.createdAt) }}</span>
+                  <div class="reply-right-meta">
+                    <span class="time-label">{{ formatTime(reply.createdAt) }}</span>
+                    <button
+                      v-if="!reply.isCaretaker && !reply.isAuthor"
+                      type="button"
+                      class="reply-flag-btn"
+                      title="举报这条回应"
+                      @click="reportingReplyId = reportingReplyId === reply.id ? null : reply.id"
+                    >
+                      <Flag :size="11" />
+                    </button>
+                  </div>
                 </div>
                 <p class="reply-body">{{ reply.content }}</p>
+                <div v-if="reportingReplyId === reply.id" class="reply-report-inline">
+                  <select v-model="replyReportReason" class="report-select compact">
+                    <option v-for="r in REPORT_REASONS" :key="r" :value="r">{{ r }}</option>
+                  </select>
+                  <button type="button" class="btn-ghost compact-btn" @click="reportingReplyId = null">
+                    取消
+                  </button>
+                  <button type="button" class="btn-primary compact-btn" @click="submitReplyReport(reply.id)">
+                    举报回应
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -514,6 +561,49 @@ async function handleDelete() {
   font-size: 13.5px;
   line-height: 1.65;
   color: var(--text-secondary);
+}
+
+.reply-right-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reply-flag-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  opacity: 0.72;
+  transition: opacity 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.reply-flag-btn:hover {
+  opacity: 1;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.reply-report-inline {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.report-select.compact {
+  flex: 1 1 150px;
+  padding: 6px 9px;
+  font-size: 12px;
+}
+
+.compact-btn {
+  padding: 5px 11px;
+  font-size: 12px;
 }
 
 .reply-composer {
