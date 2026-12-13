@@ -1,0 +1,389 @@
+<script setup lang="ts">
+import { onUnmounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { KeyRound, Mail, Shield, Sparkles } from 'lucide-vue-next'
+import PrivacyTermsModal from '@/components/common/PrivacyTermsModal.vue'
+import { useAuthStore } from '@/stores/authStore'
+import { useMoodStore } from '@/stores/moodStore'
+import { useSecretStore } from '@/stores/secretStore'
+import { useTreeholeStore } from '@/stores/treeholeStore'
+import { useUiStore } from '@/stores/uiStore'
+
+const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
+const moodStore = useMoodStore()
+const treeholeStore = useTreeholeStore()
+const secretStore = useSecretStore()
+const ui = useUiStore()
+
+const email = ref('')
+const code = ref('')
+const nickname = ref('')
+const devCodeHint = ref('')
+const errorMsg = ref('')
+const countdown = ref(0)
+const showTerms = ref(false)
+let timer: number | null = null
+
+onUnmounted(() => {
+  if (timer !== null) window.clearInterval(timer)
+})
+
+function startCountdown() {
+  countdown.value = 60
+  if (timer !== null) window.clearInterval(timer)
+  timer = window.setInterval(() => {
+    countdown.value -= 1
+    if (countdown.value <= 0 && timer !== null) {
+      window.clearInterval(timer)
+      timer = null
+    }
+  }, 1000)
+}
+
+async function handleSendCode() {
+  errorMsg.value = ''
+  try {
+    const res = await auth.sendVerifyCode(email.value)
+    devCodeHint.value = res.devCode || ''
+    startCountdown()
+    if (res.devCode) {
+      ui.showToast(`验证码已发送（本地体验码：${res.devCode}）`, 'info', 6000)
+    } else {
+      ui.showToast('6 位验证码已发送至你的邮箱，请查收（若未收到请查看垃圾箱）', 'success', 5500)
+    }
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : '发送失败'
+  }
+}
+
+async function finishRedirect() {
+  await Promise.all([
+    moodStore.fetchMyMoods(true),
+    treeholeStore.fetchPublicFeed(),
+    treeholeStore.fetchMyPosts(),
+    secretStore.fetchMySecretsAndQuota()
+  ])
+  const target = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
+  router.push(target)
+}
+
+async function handleVerifyLogin() {
+  errorMsg.value = ''
+  try {
+    await auth.verifyAndLogin(email.value, code.value, nickname.value)
+    ui.showToast('欢迎回到晴雨间', 'success')
+    await finishRedirect()
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : '登录失败'
+  }
+}
+
+async function handleQuickDemo() {
+  errorMsg.value = ''
+  await auth.quickDemoLogin()
+  ui.showToast('已进入体验账号「观云旅人」（含 12 天示例情绪日历）', 'success')
+  await finishRedirect()
+}
+</script>
+
+<template>
+  <section class="auth-page">
+    <div class="glass-card-strong auth-card">
+      <div class="auth-head">
+        <span class="auth-badge">一套身份 · 两条链路</span>
+        <h1 class="serif-title auth-title">登录晴雨间</h1>
+        <p class="auth-sub">用邮箱验证码快速进入，记录只属于自己的情绪轨迹，或在匿名树洞里收一份抱抱。</p>
+      </div>
+
+      <!-- 一键体验入口（仅在无云端配置的本地离线模式展示，线上生产版自动隐藏） -->
+      <template v-if="!auth.cloudMode">
+        <button type="button" class="demo-btn" :disabled="auth.loading" @click="handleQuickDemo">
+          <Sparkles :size="16" />
+          <span>一键体验登录（含预置 12 天情绪日历）</span>
+        </button>
+
+        <div class="divider">
+          <span>或使用邮箱验证码登录 / 注册</span>
+        </div>
+      </template>
+
+      <form class="auth-form" @submit.prevent="handleVerifyLogin">
+        <label class="field">
+          <span class="field-label">邮箱地址</span>
+          <div class="input-row">
+            <Mail :size="16" class="input-icon" />
+            <input
+              v-model="email"
+              type="email"
+              required
+              placeholder="name@example.com"
+              class="text-input"
+            />
+          </div>
+        </label>
+
+        <label class="field">
+          <span class="field-label">6 位验证码</span>
+          <div class="code-row">
+            <div class="input-row flex-1">
+              <KeyRound :size="16" class="input-icon" />
+              <input
+                v-model="code"
+                type="text"
+                maxlength="6"
+                required
+                placeholder="输入验证码"
+                class="text-input"
+              />
+            </div>
+            <button
+              type="button"
+              class="btn-ghost code-btn"
+              :disabled="!email || countdown > 0 || auth.loading"
+              @click="handleSendCode"
+            >
+              {{ countdown > 0 ? `${countdown}s 后重发` : '获取验证码' }}
+            </button>
+          </div>
+          <span v-if="!auth.cloudMode && devCodeHint" class="dev-hint">
+            本地模拟验证码：<strong>{{ devCodeHint }}</strong>（可直接填入体验完整校验流程）
+          </span>
+          <span v-else-if="auth.cloudMode" class="otp-tip">
+            无密码登录：首次验证将自动注册账号，验证码 10 分钟内有效。
+          </span>
+        </label>
+
+        <label class="field">
+          <span class="field-label">昵称（新用户选填，树洞默认对外隐藏）</span>
+          <input
+            v-model="nickname"
+            type="text"
+            maxlength="16"
+            placeholder="例如：观云旅人"
+            class="text-input plain"
+          />
+        </label>
+
+        <p v-if="errorMsg" class="error-tip">{{ errorMsg }}</p>
+
+        <button type="submit" class="btn-primary submit-full" :disabled="auth.loading">
+          进入晴雨间
+        </button>
+      </form>
+
+      <div class="pledge-box">
+        <Shield :size="15" class="pledge-icon" />
+        <div>
+          <strong>隐私与治理说明</strong>
+          <p>
+            1. 情绪记录受数据库行级安全（RLS）保护，仅对你本人可见；<br />
+            2. 树洞与秘密默认对外匿名，后台仅在非公开安全区留存合规治理记录。
+          </p>
+          <button type="button" class="terms-link" @click="showTerms = true">
+            查看完整《隐私政策与社区治理说明》
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <PrivacyTermsModal :visible="showTerms" @close="showTerms = false" />
+  </section>
+</template>
+
+<style scoped>
+.auth-page {
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 28px 18px 96px;
+}
+
+.auth-card {
+  padding: 30px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.auth-head {
+  text-align: center;
+}
+
+.auth-badge {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.auth-title {
+  margin: 10px 0 6px;
+  font-size: 26px;
+}
+
+.auth-sub {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.demo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 13px 18px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  transition: transform 0.18s ease, background 0.2s ease;
+}
+
+.demo-btn:hover {
+  transform: translateY(-1px);
+  background: var(--pill-hover);
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.divider::before,
+.divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--glass-border-subtle);
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-label {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--glass-border-subtle);
+}
+
+.input-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.text-input {
+  width: 100%;
+  padding: 11px 0;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 14px;
+}
+
+.text-input.plain {
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--glass-border-subtle);
+}
+
+.code-row {
+  display: flex;
+  gap: 8px;
+}
+
+.flex-1 {
+  flex: 1;
+}
+
+.code-btn {
+  white-space: nowrap;
+  border-radius: var(--radius-md);
+}
+
+.dev-hint {
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.otp-tip {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.terms-link {
+  margin-top: 6px;
+  padding: 0;
+  font-size: 12px;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.error-tip {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.submit-full {
+  width: 100%;
+  padding: 13px;
+  margin-top: 4px;
+}
+
+.pledge-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--glass-bg-subtle);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.pledge-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.pledge-box p {
+  margin: 3px 0 0;
+}
+</style>
