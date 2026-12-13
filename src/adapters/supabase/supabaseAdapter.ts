@@ -124,10 +124,13 @@ export const supabaseAdapter: IDataAdapter = {
         throw new Error('请输入有效的邮箱地址')
       }
       const supabase = getSupabaseClient()
+      const redirectTo =
+        typeof window !== 'undefined' ? `${window.location.origin}/auth` : undefined
       const { error } = await supabase.auth.signInWithOtp({
         email: normalized,
         options: {
-          shouldCreateUser: true
+          shouldCreateUser: true,
+          emailRedirectTo: redirectTo
         }
       })
       if (error) {

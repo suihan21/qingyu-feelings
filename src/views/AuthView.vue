@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { KeyRound, Mail, Shield, Sparkles } from 'lucide-vue-next'
 import PrivacyTermsModal from '@/components/common/PrivacyTermsModal.vue'
@@ -23,8 +23,20 @@ const nickname = ref('')
 const devCodeHint = ref('')
 const errorMsg = ref('')
 const countdown = ref(0)
+const mailSent = ref(false)
 const showTerms = ref(false)
 let timer: number | null = null
+
+// 兼容 Magic Link 邮件点击回调：当会话自动建立时，同步数据并跳回目标页
+watch(
+  () => auth.isAuthenticated,
+  async (loggedIn) => {
+    if (loggedIn && route.name === 'auth') {
+      ui.showToast('邮箱免密登录成功，欢迎回到晴雨间', 'success')
+      await finishRedirect()
+    }
+  }
+)
 
 onUnmounted(() => {
   if (timer !== null) window.clearInterval(timer)
@@ -47,11 +59,12 @@ async function handleSendCode() {
   try {
     const res = await auth.sendVerifyCode(email.value)
     devCodeHint.value = res.devCode || ''
+    mailSent.value = true
     startCountdown()
     if (res.devCode) {
       ui.showToast(`验证码已发送（本地体验码：${res.devCode}）`, 'info', 6000)
     } else {
-      ui.showToast('6 位验证码已发送至你的邮箱，请查收（若未收到请查看垃圾箱）', 'success', 5500)
+      ui.showToast('登录验证邮件已发送！请打开邮箱点击「Sign in」一键登录（或填入验证码）', 'success', 6500)
     }
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : '发送失败'
@@ -94,7 +107,13 @@ async function handleQuickDemo() {
       <div class="auth-head">
         <span class="auth-badge">一套身份 · 两条链路</span>
         <h1 class="serif-title auth-title">登录晴雨间</h1>
-        <p class="auth-sub">用邮箱验证码快速进入，记录只属于自己的情绪轨迹，或在匿名树洞里收一份抱抱。</p>
+        <p class="auth-sub">
+          {{
+            auth.cloudMode
+              ? '输入邮箱即可免密进入：支持点击邮件一键登录链接或填写 6 位验证码。'
+              : '用邮箱验证码快速进入，记录只属于自己的情绪轨迹，或在匿名树洞里收一份抱抱。'
+          }}
+        </p>
       </div>
 
       <!-- 一键体验入口（仅在无云端配置的本地离线模式展示，线上生产版自动隐藏） -->
@@ -125,7 +144,9 @@ async function handleQuickDemo() {
         </label>
 
         <label class="field">
-          <span class="field-label">6 位验证码</span>
+          <span class="field-label">
+            {{ auth.cloudMode ? '登录验证（点邮件「Sign in」一键登录，或填 6 位验证码）' : '6 位验证码' }}
+          </span>
           <div class="code-row">
             <div class="input-row flex-1">
               <KeyRound :size="16" class="input-icon" />
@@ -134,7 +155,7 @@ async function handleQuickDemo() {
                 type="text"
                 maxlength="6"
                 required
-                placeholder="输入验证码"
+                placeholder="若邮件含 6 位码则填此"
                 class="text-input"
               />
             </div>
@@ -144,14 +165,17 @@ async function handleQuickDemo() {
               :disabled="!email || countdown > 0 || auth.loading"
               @click="handleSendCode"
             >
-              {{ countdown > 0 ? `${countdown}s 后重发` : '获取验证码' }}
+              {{ countdown > 0 ? `${countdown}s 后重发` : auth.cloudMode ? '发送登录邮件' : '获取验证码' }}
             </button>
           </div>
           <span v-if="!auth.cloudMode && devCodeHint" class="dev-hint">
             本地模拟验证码：<strong>{{ devCodeHint }}</strong>（可直接填入体验完整校验流程）
           </span>
+          <span v-else-if="auth.cloudMode && mailSent" class="dev-hint">
+            验证邮件已发出！直接打开邮箱点击 <strong>Sign in</strong> 链接即可自动跳回登录（若未收到请检查垃圾箱）。
+          </span>
           <span v-else-if="auth.cloudMode" class="otp-tip">
-            无密码登录：首次验证将自动注册账号，验证码 10 分钟内有效。
+            无密码登录：首次验证将自动注册账号，点击邮件链接或填验证码均可登录。
           </span>
         </label>
 
