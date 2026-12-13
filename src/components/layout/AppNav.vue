@@ -6,6 +6,7 @@ import {
   LockKeyhole,
   MessageCircleHeart,
   PauseCircle,
+  ShieldCheck,
   Sparkles,
   Trash2,
   User
@@ -61,6 +62,17 @@ function goAccount() {
 
     <!-- 右上角环境与音乐控制胶囊 -->
     <div class="utility-group">
+      <RouterLink
+        v-if="auth.isAdmin"
+        to="/admin"
+        class="icon-pill"
+        :class="{ highlighted: route.name === 'admin' }"
+        title="管理后台（运营看板与内容审核）"
+        aria-label="打开管理后台"
+      >
+        <ShieldCheck :size="16" />
+      </RouterLink>
+
       <button
         type="button"
         class="icon-pill"

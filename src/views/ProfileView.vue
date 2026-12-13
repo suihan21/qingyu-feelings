@@ -154,7 +154,7 @@ function handleExport() {
           <div class="header-btns">
             <RouterLink v-if="auth.isAdmin" to="/admin" class="btn-ghost">
               <ShieldCheck :size="15" />
-              <span>内容审核</span>
+              <span>管理后台</span>
             </RouterLink>
             <button type="button" class="btn-ghost" @click="showTerms = true">
               <span>隐私说明</span>
